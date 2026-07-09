@@ -1,0 +1,41 @@
+# ============================================================
+# Git 忽略规则
+# ============================================================
+
+# --- 环境变量（包含敏感信息，不提交） ---
+.env
+
+# --- Python 缓存 ---
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+*.egg
+dist/
+build/
+
+# --- 虚拟环境 ---
+venv/
+.venv/
+env/
+.env/
+
+# --- 向量存储持久化文件（体积大，不提交） ---
+storage/vector_store/
+
+# --- IDE ---
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# --- 测试 ---
+.pytest_cache/
+htmlcov/
+.coverage
+
+# --- 系统文件 ---
+.DS_Store
+Thumbs.db
+desktop.ini
