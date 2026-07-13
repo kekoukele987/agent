@@ -382,8 +382,8 @@ if __name__ == "__main__":
         # 输出统计信息
         print("\n" + loader.get_chunk_info(chunks))
 
-        # 输出前 3 个 chunk 的预览
-        preview_count = min(3, len(chunks))
+        # 输出前 7 个 chunk 的预览
+        preview_count = min(7, len(chunks))
         print(f"\n--- 前 {preview_count} 个块的内容预览 ---\n")
         for i in range(preview_count):
             c = chunks[i]
@@ -396,3 +396,12 @@ if __name__ == "__main__":
             print()
     else:
         print("\n提示: 请将 .txt 文件放入 data/documents/ 目录后重试")
+
+
+"""
+- `SimpleDirectoryReader` 加载 .txt → `SentenceSplitter` 按句子边界分块
+
+- 关注增量加载机制（MD5 哈希缓存，避免重复处理）
+
+
+"""
