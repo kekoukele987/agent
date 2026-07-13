@@ -317,7 +317,7 @@ if __name__ == "__main__":
 
     try:
         response = complete(
-            prompt="请用一句话介绍什么是RAG（检索增强生成）。",
+            prompt="请用一句话介绍什么是c++虚函数。",
         )
         print(f"回答: {response}")
         print("[测试1] [OK] 通过\n")
@@ -330,7 +330,7 @@ if __name__ == "__main__":
 
     try:
         response = complete(
-            prompt="RAG",
+            prompt="gitee",
             system_prompt="你是一个技术专家，回答要简洁专业，不超过50字。",
         )
         print(f"回答: {response}")
@@ -345,7 +345,7 @@ if __name__ == "__main__":
 
     try:
         for chunk in complete_with_stream(
-            prompt="用三句话介绍DeepSeek大模型。",
+            prompt="用三句话介绍黑神话悟空。",
         ):
             print(chunk, end="", flush=True)
         print()
@@ -356,3 +356,10 @@ if __name__ == "__main__":
     print("=" * 60)
     print("  模块自测结束")
     print("=" * 60)
+
+
+"""
+这个文件还不是基于本地模型的 LLM 封装，而是直接调用 DeepSeek API。
+需要联网访问
+
+"""
