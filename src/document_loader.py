@@ -141,7 +141,8 @@ class DocumentLoader:
             file_extensions: 要加载的文件扩展名列表，默认 [".txt"]
 
         Returns:
-            list[Document]: 分块后的 LlamaIndex Document 列表
+            list[Document]: 分块后的 Document 列表。
+                            有变更时返回【全部文件】的分块；无变更时返回空列表。
         """
         if file_extensions is None:
             file_extensions = [".txt"]
@@ -193,9 +194,16 @@ class DocumentLoader:
 
         if not files_to_load:
             print("[文档加载] 所有文件均未变更，无需重新加载")
-            # 但仍需返回已有文档（从缓存加载场景，此处返回空，
-            # 由 VectorStore 层决定是否使用已有索引）
+            # 无变更时返回空列表，由 VectorStore 层加载已有索引
             return []
+
+        # --- 增量修复：检测到变更时全量重载 ---
+        # 原实现只重载「变更文件」，导致 VectorStore 用部分 chunks 覆盖整个索引，
+        # 未变更文件的片段会被丢弃（增量合并丢数据 bug）。
+        # 这里改为：只要有任何变更，就重载全部文件，保证重建后的索引完整。
+        # 代价是重新分块所有文件；本机规模小（几十个片段），可忽略。
+        files_to_load = all_files
+        print(f"[文档加载] 检测到变更，全量重载 {len(all_files)} 个文件以保证索引完整")
 
         # --- 逐个文件加载（LlamaIndex SimpleDirectoryReader） ---
         all_documents: list[Document] = []

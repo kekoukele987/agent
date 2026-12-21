@@ -227,9 +227,11 @@ class VectorStoreManager:
                       "如不需要重建，请设置 FORCE_REBUILD_INDEX=false")
             return self.build_index(documents or [])
 
-        # 场景2: 有新文档 → 重新构建（覆盖旧索引）
+        # 场景2: 有文档变更 → 全量重建。
+        # 注意：documents 应由 DocumentLoader 保证为「完整集合」
+        # （变更时全量重载），因此这里重建不会丢失未变更文件。
         if has_new_docs:
-            print("[向量存储] 检测到新文档，将构建新索引")
+            print(f"[向量存储] 检测到文档变更，使用 {len(documents)} 个片段重建索引")
             return self.build_index(documents)
 
         # 场景3: 无新文档，但磁盘有索引 → 直接加载
