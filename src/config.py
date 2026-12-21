@@ -154,6 +154,22 @@ class Settings:
     deepseek_model: str = field(
         default_factory=lambda: _get_str("DEEPSEEK_MODEL", "deepseek-chat")
     )
+    # LLM 服务提供方: "deepseek"（云端）| "ollama"（本地）
+    llm_provider: str = field(
+        default_factory=lambda: _get_str("LLM_PROVIDER", "deepseek").lower()
+    )
+
+    # ======================== Ollama 本地模型配置 ========================
+    # Ollama 服务地址（OpenAI 兼容接口）
+    ollama_base_url: str = field(
+        default_factory=lambda: _get_str(
+            "OLLAMA_BASE_URL", "http://localhost:11434/v1"
+        )
+    )
+    # 本地模型名称（需先用 `ollama pull <name>` 拉取）
+    ollama_model: str = field(
+        default_factory=lambda: _get_str("OLLAMA_MODEL", "deepseek-coder-v2:16b")
+    )
     # LLM 推理温度（0~2，越低越确定）
     llm_temperature: float = field(
         default_factory=lambda: _get_float("LLM_TEMPERATURE", 0.1)
@@ -249,13 +265,14 @@ class Settings:
         """
         errors: list[str] = []
 
-        # 校验 API Key（不能是占位符或空值）
-        api_key = self.deepseek_api_key
-        if not api_key or "your-" in api_key.lower():
-            errors.append(
-                "[ERR] DEEPSEEK_API_KEY 未设置或仍为占位值，"
-                "请在 .env 文件中填入真实的 API Key"
-            )
+        # 校验 API Key（仅 deepseek 提供方需要；ollama 本地服务无需认证）
+        if self.llm_provider == "deepseek":
+            api_key = self.deepseek_api_key
+            if not api_key or "your-" in api_key.lower():
+                errors.append(
+                    "[ERR] DEEPSEEK_API_KEY 未设置或仍为占位值，"
+                    "请在 .env 文件中填入真实的 API Key"
+                )
 
         # 校验文档目录
         if not self.documents_dir.exists():
@@ -305,9 +322,12 @@ class Settings:
             "  当前配置摘要",
             "=" * 60,
             f"  项目根目录        : {self.project_root}",
+            f"  LLM Provider      : {self.llm_provider}",
             f"  DeepSeek API Key  : {masked_key}",
             f"  DeepSeek Base URL : {self.deepseek_base_url}",
             f"  DeepSeek Model    : {self.deepseek_model}",
+            f"  Ollama Base URL   : {self.ollama_base_url}",
+            f"  Ollama Model      : {self.ollama_model}",
             f"  LLM Temperature   : {self.llm_temperature}",
             f"  LLM Max Tokens    : {self.llm_max_tokens}",
             f"  Embedding Model   : {self.embedding_model}",

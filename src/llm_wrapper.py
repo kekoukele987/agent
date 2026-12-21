@@ -1,18 +1,21 @@
 """
 =============================================================================
-DeepSeek LLM 封装模块 (llm_wrapper.py)
+LLM 封装模块 (llm_wrapper.py) —— 支持云端 DeepSeek / 本地 Ollama
 =============================================================================
 功能：
-  1. 将 DeepSeek Chat API 封装为 LlamaIndex 兼容的 LLM 接口
-  2. 支持流式输出（streaming=True）
-  3. 注入 LlamaIndex 全局配置，所有模块自动共用
-  4. 内置重试机制 + 异常处理
-  5. 支持同步/异步调用
+  1. 将 LLM 封装为 LlamaIndex 兼容的接口
+  2. 支持两种服务提供方（由 .env 中 LLM_PROVIDER 控制）：
+       - deepseek : 云端 DeepSeek Chat API（需联网 + API Key）
+       - ollama   : 本地 Ollama 服务（无需联网，模型已在本地）
+  3. 支持流式输出（streaming=True）
+  4. 注入 LlamaIndex 全局配置，所有模块自动共用
+  5. 内置重试机制 + 异常处理
 
 原理：
-  DeepSeek API 与 OpenAI API 接口格式兼容，但新版 openai SDK 会校验模型名。
-  因此使用 OpenAILike（来自 llama-index-llms-openai-like），
+  两者均与 OpenAI API 接口格式兼容，但新版 openai SDK 会校验模型名。
+  因此统一使用 OpenAILike（来自 llama-index-llms-openai-like），
   该类专为第三方 OpenAI 兼容 API 设计，跳过模型名验证。
+  Ollama 自带 OpenAI 兼容接口（http://localhost:11434/v1）。
 
 使用方式：
   from src.llm_wrapper import get_llm, setup_llm
@@ -122,6 +125,84 @@ def create_deepseek_llm(
 
 
 # ---------------------------------------------------------------------------
+# 1.5 Ollama 本地 LLM 工厂函数
+# ---------------------------------------------------------------------------
+def create_ollama_llm(
+    temperature: Optional[float] = None,
+    max_tokens: Optional[int] = None,
+    streaming: bool = False,
+) -> OpenAILike:
+    """
+    创建 Ollama 本地 LLM 实例。
+
+    复用 OpenAILike 对接 Ollama 自带的 OpenAI 兼容接口
+    （默认 http://localhost:11434/v1），模型已在本地，无需联网。
+
+    Args:
+        temperature: 温度参数，默认从 settings.llm_temperature 读取。
+        max_tokens:  单次最大输出 token 数，默认从 settings 读取。
+        streaming:   是否启用流式输出。
+
+    Returns:
+        OpenAILike: LlamaIndex 兼容的 LLM 实例（实际调用本地 Ollama）
+    """
+    if temperature is None:
+        temperature = settings.llm_temperature
+    if max_tokens is None:
+        max_tokens = settings.llm_max_tokens
+
+    llm = OpenAILike(
+        # --- 模型标识 ---
+        model=settings.ollama_model,         # 例如 "deepseek-coder-v2:16b"
+        # --- API 连接 ---
+        api_base=settings.ollama_base_url,   # "http://localhost:11434/v1"
+        api_key="ollama",                    # 本地服务无需认证，传任意非空值
+        # --- 端点类型 ---
+        is_chat_model=True,                  # 使用 chat/completions 端点
+        is_function_calling_model=False,     # 本地模型默认不启用 FC
+        # --- 生成参数 ---
+        temperature=temperature,
+        max_tokens=max_tokens,
+        # --- 流式输出 ---
+        streaming=streaming,
+        # --- 超时与重试 ---
+        timeout=300.0,                       # 本地模型首次加载到内存可能较慢
+        max_retries=1,
+        # --- 上下文窗口 ---
+        context_window=32768,
+    )
+
+    print("[LLM] Ollama 本地 LLM 实例创建完成")
+    print(f"  模型            : {settings.ollama_model}")
+    print(f"  API 地址        : {settings.ollama_base_url}")
+    print(f"  Temperature     : {temperature}")
+    print(f"  Max Tokens      : {max_tokens}")
+    print(f"  流式输出        : {streaming}")
+
+    return llm
+
+
+# ---------------------------------------------------------------------------
+# 1.6 LLM 工厂分发函数：根据 LLM_PROVIDER 选择 DeepSeek / Ollama
+# ---------------------------------------------------------------------------
+def create_llm(
+    temperature: Optional[float] = None,
+    max_tokens: Optional[int] = None,
+    streaming: bool = False,
+) -> OpenAILike:
+    """
+    统一的 LLM 工厂入口，根据 settings.llm_provider 分派到对应实现。
+    """
+    if settings.llm_provider == "ollama":
+        return create_ollama_llm(
+            temperature=temperature, max_tokens=max_tokens, streaming=streaming
+        )
+    return create_deepseek_llm(
+        temperature=temperature, max_tokens=max_tokens, streaming=streaming
+    )
+
+
+# ---------------------------------------------------------------------------
 # 2. 全局单例 + 懒加载
 # ---------------------------------------------------------------------------
 # 全局 LLM 实例（模块级别缓存）
@@ -150,7 +231,7 @@ def get_llm(
     global _global_llm
 
     if force_new or _global_llm is None:
-        _global_llm = create_deepseek_llm(
+        _global_llm = create_llm(
             temperature=temperature,
             max_tokens=max_tokens,
         )
@@ -183,7 +264,7 @@ def setup_llm(
     # 注入全局配置 —— 此后所有 LlamaIndex 组件默认使用此 LLM
     LlamaSettings.llm = llm
 
-    print("[LLM] 已将 DeepSeek LLM 注入 LlamaIndex 全局配置")
+    print("[LLM] 已将 LLM 注入 LlamaIndex 全局配置")
     return llm
 
 
@@ -249,7 +330,7 @@ def complete_with_stream(
             print(chunk, end="", flush=True)
     """
     # 流式需新建实例
-    llm = create_deepseek_llm(streaming=True)
+    llm = create_llm(streaming=True)
 
     try:
         if system_prompt:
@@ -287,10 +368,17 @@ def _handle_api_error(error: Exception) -> str:
     elif "timeout" in error_str.lower() or "timed out" in error_str.lower():
         hint = "网络连接超时，请检查网络或代理设置"
     elif "Connection" in error_str:
-        hint = "无法连接到 DeepSeek API，请检查网络"
+        if settings.llm_provider == "ollama":
+            hint = "无法连接到 Ollama 本地服务，请确认 ollama 已启动（默认端口 11434）"
+        else:
+            hint = "无法连接到 DeepSeek API，请检查网络"
     elif "model" in error_str.lower():
-        hint = (f"模型名 '{settings.deepseek_model}' 不被支持，"
-                f"请检查 DEEPSEEK_MODEL 配置")
+        model_name = (
+            settings.ollama_model
+            if settings.llm_provider == "ollama"
+            else settings.deepseek_model
+        )
+        hint = f"模型名 '{model_name}' 不被支持，请检查模型配置"
     else:
         hint = "未知错误，请检查上方错误信息"
 
@@ -308,7 +396,7 @@ if __name__ == "__main__":
     运行方式: python src/llm_wrapper.py
     """
     print("\n" + "=" * 60)
-    print("  DeepSeek LLM 封装 - 模块自测")
+    print("  LLM 封装 - 模块自测")
     print("=" * 60 + "\n")
 
     # --- 测试 1: 基本连通性 ---
@@ -359,7 +447,8 @@ if __name__ == "__main__":
 
 
 """
-这个文件还不是基于本地模型的 LLM 封装，而是直接调用 DeepSeek API。
-需要联网访问
-
+本模块现已支持两种服务提供方：
+  - deepseek : 云端 DeepSeek API（需联网）
+  - ollama   : 本地 Ollama 服务（无需联网）
+由 .env 中的 LLM_PROVIDER 控制，切换模型/地址无需改代码。
 """
