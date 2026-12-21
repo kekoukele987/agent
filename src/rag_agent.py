@@ -80,6 +80,22 @@ DEFAULT_SYSTEM_PROMPT = (
 
 
 # ---------------------------------------------------------------------------
+# 2.5 查询改写提示词（指代消解）
+# ---------------------------------------------------------------------------
+QUERY_REWRITE_PROMPT = (
+    "请根据【对话历史】，把【当前问题】改写成一个可以脱离历史、独立理解的检索查询，"
+    "用于从知识库检索相关文档。\n"
+    "规则：\n"
+    "  1. 将「它 / 这个 / 那个 / 该 / 其」等指代词替换为对话历史中具体指代的对象；\n"
+    "  2. 只输出改写后的查询文本，不要输出解释、引号或任何多余内容；\n"
+    "  3. 若问题本身已足够明确，原样输出即可。\n\n"
+    "【对话历史】\n{history}\n\n"
+    "【当前问题】\n{question}\n\n"
+    "改写后的查询："
+)
+
+
+# ---------------------------------------------------------------------------
 # 3. RAG Agent 主类
 # ---------------------------------------------------------------------------
 class RAGAgent:
@@ -135,7 +151,7 @@ class RAGAgent:
     # ------------------------------------------------------------------
     def query(self, question: str, stream: bool = False) -> Answer:
         """
-        发起一次问答（自动检索 + 生成 + 记录对话记忆）。
+        发起一次问答（自动查询改写 + 检索 + 生成 + 记录对话记忆）。
 
         Args:
             question: 用户提问
@@ -149,25 +165,59 @@ class RAGAgent:
 
         question = question.strip()
 
-        # --- 1. 检索 Top-K 相关片段 ---
-        nodes = self._store.retrieve(question) if self._ready else []
+        # --- 1. 查询改写：有历史时把指代词（它/这个等）替换为具体对象 ---
+        retrieval_query = (
+            self._rewrite_query(question) if self._ready else question
+        )
+
+        # --- 2. 检索 Top-K 相关片段（用改写后的独立查询）---
+        nodes = self._store.retrieve(retrieval_query) if self._ready else []
         sources = self._to_sources(nodes)
 
-        # --- 2. 构建结构化 Prompt ---
+        # --- 3. 构建结构化 Prompt ---
         context = self._format_context(nodes)
         prompt = self._build_prompt(question, context)
 
-        # --- 3. 生成回答 ---
+        # --- 4. 生成回答 ---
         answer_text = self._generate(prompt, stream=stream)
 
-        # --- 4. 记录对话记忆（支撑下一轮追问）---
+        # --- 5. 记录对话记忆（支撑下一轮追问）---
         self._memory.add_user_message(question)
         self._memory.add_assistant_message(answer_text)
 
         return Answer(text=answer_text, sources=sources)
 
     # ------------------------------------------------------------------
-    # 3.2 LLM 生成（同步 / 流式）
+    # 3.2 查询改写（指代消解）
+    # ------------------------------------------------------------------
+    def _rewrite_query(self, question: str) -> str:
+        """
+        把带指代词的追问改写成可独立检索的查询。
+
+        有对话历史时，调用 LLM 把「它有什么优点？」改写为「RAG有什么优点？」；
+        无历史时直接返回原问题，不额外调用 LLM。
+        """
+        history = self._memory.get_context()
+        if not history:
+            return question
+
+        prompt = QUERY_REWRITE_PROMPT.format(history=history, question=question)
+        try:
+            resp = self._llm.complete(prompt)
+            rewritten = (resp.text or "").strip()
+            # 清理模型可能额外输出的引号 / 空白
+            rewritten = rewritten.strip("\"'“”‘’").strip()
+            if not rewritten:
+                return question
+            if settings.verbose:
+                print(f"[RAG] 查询改写: 「{question}」 → 「{rewritten}」")
+            return rewritten
+        except Exception as e:
+            print(f"[RAG] 查询改写失败，回退到原问题: {e}")
+            return question
+
+    # ------------------------------------------------------------------
+    # 3.3 LLM 生成（同步 / 流式）
     # ------------------------------------------------------------------
     def _generate(self, prompt: str, stream: bool = False) -> str:
         """
@@ -192,7 +242,7 @@ class RAGAgent:
             return msg
 
     # ------------------------------------------------------------------
-    # 3.3 Prompt 构建
+    # 3.4 Prompt 构建
     # ------------------------------------------------------------------
     def _build_prompt(self, question: str, context: str) -> str:
         """
@@ -211,7 +261,7 @@ class RAGAgent:
         return "\n\n".join(parts)
 
     # ------------------------------------------------------------------
-    # 3.4 检索结果 → 上下文文本
+    # 3.5 检索结果 → 上下文文本
     # ------------------------------------------------------------------
     @staticmethod
     def _format_context(nodes) -> str:
@@ -228,7 +278,7 @@ class RAGAgent:
         return "\n\n".join(blocks)
 
     # ------------------------------------------------------------------
-    # 3.5 检索结果 → 来源引用列表
+    # 3.6 检索结果 → 来源引用列表
     # ------------------------------------------------------------------
     @staticmethod
     def _to_sources(nodes) -> list[SourceInfo]:
@@ -244,7 +294,7 @@ class RAGAgent:
         ]
 
     # ------------------------------------------------------------------
-    # 3.6 对话控制与状态
+    # 3.7 对话控制与状态
     # ------------------------------------------------------------------
     def clear_history(self) -> None:
         """清空对话历史（对应 Demo 的 /clear）。"""
